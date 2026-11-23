@@ -87,8 +87,9 @@ O fluxo HTTP principal já pode ser exercitado contra um ERP de teste ou real: P
 
 - [x] Implementar primeira versão da tradução JSON para PROTO cobrindo os ramos registrados no tradutor Java; compilação validada, paridade por testes pendente.
 - [ ] Implementar PROTO → JSON com dispatch por registries de componentes/eventos ou mecanismo equivalente claro.
-- [ ] Preservar serialização de comandos por sessão.
-- [ ] Implementar `/command`, incluindo materialização de links de download quando aplicável.
+- [x] Preservar serialização de comandos por sessão usando o lock compartilhado com `/init` e `/menu`.
+- [x] Implementar o fluxo principal de `/command`: aliases de sessão, sessão inicializada, serialização por sessão, traduções JSON↔PROTO e envelope HTTP criptografado.
+- [ ] Materializar links de download e imagens retornados por comandos; depende dos tickets e do armazenamento da Etapa 7.
 - [ ] Adicionar testes de paridade por comando, componente, evento e resposta desconhecida.
 
 ## Etapa 7 — Upload, download e transações

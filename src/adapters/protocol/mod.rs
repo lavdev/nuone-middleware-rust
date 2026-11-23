@@ -99,14 +99,18 @@ impl JsonToProtoPort for JsonToProtoAdapter {
             return if action.contains("interpreter") {
                 Ok(PROTO_INTERPRET.to_owned())
             } else {
-                Err(JsonToProtoError::UnsupportedCommand)
+                Err(JsonToProtoError::UnsupportedOperation(
+                    "Unsupported developer command",
+                ))
             };
         }
         if let Some(misc) = command.get("Misc") {
             return match value_text(misc).as_str() {
                 "shortcut" => Ok(PROTO_HOME.to_owned()),
                 "users" => Ok(PROTO_USERS.to_owned()),
-                _ => Err(JsonToProtoError::UnsupportedCommand),
+                _ => Err(JsonToProtoError::UnsupportedOperation(
+                    "Unsupported Misc command",
+                )),
             };
         }
         if let Some(link) = command.get("Hiperlink") {
@@ -184,7 +188,9 @@ fn translate_click(command: &serde_json::Value) -> Result<String, JsonToProtoErr
                 Ok(join_proto(&[PROTO_EVENT_BUTTONBAR_CLICK, &parent, &item]))
             }
         }
-        _ => Err(JsonToProtoError::UnsupportedCommand),
+        _ => Err(JsonToProtoError::UnsupportedOperation(
+            "Unsupported click command",
+        )),
     }
 }
 
@@ -212,7 +218,9 @@ fn translate_selected_row(row: &serde_json::Value) -> Result<String, JsonToProto
             &required_text(row, "Row")?,
         ]));
     }
-    Err(JsonToProtoError::UnsupportedCommand)
+    Err(JsonToProtoError::UnsupportedOperation(
+        "Unsupported SelectedRow source",
+    ))
 }
 
 fn translate_search_button(click: &serde_json::Value) -> Result<String, JsonToProtoError> {
@@ -229,7 +237,11 @@ fn translate_search_button(click: &serde_json::Value) -> Result<String, JsonToPr
         ("LAST", true) => PROTO_DLG_LOOK_FOR_CLICK_LAST,
         ("MORE", false) => PROTO_LOOK_FOR_CLICK_MORE,
         ("MORE", true) => PROTO_DLG_LOOK_FOR_CLICK_MORE,
-        _ => return Err(JsonToProtoError::UnsupportedCommand),
+        _ => {
+            return Err(JsonToProtoError::UnsupportedOperation(
+                "Unsupported SearchButtonClick button",
+            ));
+        }
     };
     let order = click
         .get("order")

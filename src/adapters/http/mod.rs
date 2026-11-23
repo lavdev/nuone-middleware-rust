@@ -18,6 +18,7 @@ use crate::application::{
     use_cases::{
         agent_status::{AgentStatusError, AgentStatusUseCase},
         authentication::{AuthenticateUseCase, AuthenticationCommand, AuthenticationError},
+        execute_command::{ExecuteCommand, ExecuteCommandError, ExecuteCommandUseCase},
         health_check::{ActuatorHealthStatus, HealthCheckService, HealthStatus},
         init_erp::{InitCommand, InitErpUseCase, InitError},
         menu_navigation::{MenuCommand, MenuError, MenuNavigationUseCase},
@@ -31,6 +32,7 @@ use crate::application::{
 pub struct HttpState {
     crypto: Arc<dyn CryptoPort>,
     authenticate: Arc<dyn AuthenticateUseCase>,
+    execute_command: Arc<dyn ExecuteCommandUseCase>,
     init: Arc<dyn InitErpUseCase>,
     menu: Arc<dyn MenuNavigationUseCase>,
     disconnect: Arc<dyn DisconnectSessionUseCase>,
@@ -44,6 +46,7 @@ impl HttpState {
     pub fn new(
         crypto: Arc<dyn CryptoPort>,
         authenticate: Arc<dyn AuthenticateUseCase>,
+        execute_command: Arc<dyn ExecuteCommandUseCase>,
         init: Arc<dyn InitErpUseCase>,
         menu: Arc<dyn MenuNavigationUseCase>,
         disconnect: Arc<dyn DisconnectSessionUseCase>,
@@ -55,6 +58,7 @@ impl HttpState {
         Self {
             crypto,
             authenticate,
+            execute_command,
             init,
             menu,
             disconnect,
@@ -71,6 +75,7 @@ pub fn router(state: HttpState) -> Router {
         .route("/connect", post(connect))
         .route("/init", post(init))
         .route("/menu", post(menu))
+        .route("/command", post(command))
         .route("/disconnect", post(disconnect))
         .route("/close/{session_id}", post(force_close))
         .route("/agent/status", get(agent_status))
@@ -216,6 +221,74 @@ async fn menu(State(state): State<HttpState>, headers: HeaderMap, body: String) 
             log_development_payload(
                 &state,
                 "menu",
+                &session_id,
+                "middleware-to-gateway",
+                &error.payload(),
+            );
+            error.into_response()
+        }
+    }
+}
+
+async fn command(State(state): State<HttpState>, headers: HeaderMap, body: String) -> Response {
+    if !is_plain_text(&headers) {
+        return HttpError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "415",
+            "Content-Type must be text/plain",
+        )
+        .into_response();
+    }
+    if body.trim().is_empty() {
+        return HttpError::new(StatusCode::BAD_REQUEST, "400", "bad request").into_response();
+    }
+    let plaintext = match state.crypto.decrypt_http_body(&body) {
+        Ok(plaintext) => plaintext,
+        Err(error) => return crypto_error(error).into_response(),
+    };
+    let request: Value = match serde_json::from_str(&plaintext) {
+        Ok(request) => request,
+        Err(_) => {
+            return HttpError::new(StatusCode::BAD_REQUEST, "400", "Invalid command request")
+                .into_response();
+        }
+    };
+    let session_id = session_id_alias(&request).unwrap_or("-").to_owned();
+    log_development_payload(
+        &state,
+        "command",
+        &session_id,
+        "gateway-to-middleware",
+        &request,
+    );
+
+    match state
+        .execute_command
+        .execute(ExecuteCommand {
+            session_id: session_id.clone(),
+            command_json: plaintext,
+        })
+        .await
+    {
+        Ok(result) => {
+            let encrypted = match state.crypto.encrypt_http_body(&result.content_json) {
+                Ok(encrypted) => encrypted,
+                Err(error) => return crypto_error(error).into_response(),
+            };
+            log_development_payload(
+                &state,
+                "command",
+                &result.session_id,
+                "middleware-to-gateway",
+                &payload_from_text(&result.content_json),
+            );
+            Json(serde_json::json!({ "content": { "pack": encrypted } })).into_response()
+        }
+        Err(error) => {
+            let error = command_error(error);
+            log_development_payload(
+                &state,
+                "command",
                 &session_id,
                 "middleware-to-gateway",
                 &error.payload(),
@@ -732,6 +805,49 @@ fn menu_error(error: MenuError) -> HttpError {
         | MenuError::Repository(_)
         | MenuError::SessionLock(_)
         | MenuError::Translation(_) => HttpError::internal(),
+    }
+}
+
+fn command_error(error: ExecuteCommandError) -> HttpError {
+    use ExecuteCommandError as E;
+    match error {
+        E::InvalidRequest => {
+            HttpError::new(StatusCode::BAD_REQUEST, "400", "Invalid command request")
+        }
+        E::InvalidSession => HttpError::new(StatusCode::BAD_REQUEST, "400", "Invalid session"),
+        E::NotInitialized => {
+            HttpError::new(StatusCode::BAD_REQUEST, "400", "Session is not initialized")
+        }
+        E::JsonToProto(crate::application::ports::json_to_proto::JsonToProtoError::InvalidJson) => {
+            HttpError::new(StatusCode::BAD_REQUEST, "400", "Invalid command request")
+        }
+        E::JsonToProto(
+            crate::application::ports::json_to_proto::JsonToProtoError::UnsupportedCommand,
+        ) => HttpError::new(StatusCode::BAD_REQUEST, "400", "Unsupported command"),
+        E::JsonToProto(
+            crate::application::ports::json_to_proto::JsonToProtoError::UnsupportedOperation(
+                message,
+            ),
+        ) => HttpError::new(StatusCode::BAD_REQUEST, "400", message),
+        E::JsonToProto(
+            crate::application::ports::json_to_proto::JsonToProtoError::MissingField(field),
+        ) => HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "400",
+            format!("Missing command field: {field}"),
+        ),
+        E::JsonToProto(
+            crate::application::ports::json_to_proto::JsonToProtoError::ClientDataMustBeArray,
+        ) => HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "400",
+            "ClientData must be an array",
+        ),
+        E::Gateway(_)
+        | E::Repository(_)
+        | E::SessionLock(_)
+        | E::ProtoToJson(_)
+        | E::Disconnect(_) => HttpError::internal(),
     }
 }
 

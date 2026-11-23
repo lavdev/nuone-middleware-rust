@@ -42,9 +42,8 @@ Este documento guarda contexto durável e decisões confirmadas para evitar perd
 
 ## Estado do porte
 
-- Estado: Etapas 1 e 2 concluídas; Etapas 3 e 4 parcialmente implementadas; Etapa 5 iniciada. Connect/status/disconnect estão compostos e prontos para validação integrada preliminar; `/actuator/health` atende o probe do Gateway. `/init` e `/menu` ainda não estão implementados. A confirmação do baseline Java da Etapa 0 permanece pendente.
-- Próximo passo: portar a tradução PROTO → JSON inicial exigida por `/init` e por seleções de item em `/menu`, depois compor os casos de uso e handlers HTTP; validar os fluxos com ERP quando disponível.
-
+- Estado: Etapas 1 e 2 concluídas; Etapas 3 e 4 parcialmente implementadas; etapas 5 e 6 em andamento. `/connect`, `/init`, `/menu`, `/command`, `/disconnect`, status, close e health estão compostos. A confirmação do baseline Java da Etapa 0 permanece pendente.
+- Próximo passo: portar upload/download e materializar os links de arquivo/imagem emitidos por `/command`; validar o fluxo completo com ERP quando disponível.
 ## Etapa 1 — esqueleto Rust concluído em 2026-11-16
 
 - Criado crate `nuone-middleware` (versão inicial `0.1.0`), edição 2024, `rust-version = 1.85` e `Cargo.lock`.
@@ -206,6 +205,15 @@ Fontes: testes Java versionados em `src/test/java/...` e constantes em `src/main
 - `JsonToProtoPort`/`JsonToProtoAdapter` foram adicionados para traduzir os comandos cobertos pelo Java: menuitem, cliques, inicialização, GETFILE, close/update, seleção de linha, developer, Misc, Hiperlink, transaction, busca, ClientData, MessageBox e valores diretos. A implementação segue a mesma separação porta/adaptador. `cargo check --offline` passou; ainda não há comparação de paridade Rust contra fixtures Java para esta fatia e os endpoints `/init`/`/menu` ainda não usam a porta.
 
 - `/init` e `/menu` foram conectados à HTTP e aos casos de uso. `/init` envia `PROTO_P_INIT`, recebe até os marcadores terminais Java usando `NUONE_INIT_LOOP_TIMEOUT_MS`, traduz PROTO→JSON, persiste `initialized=true` e devolve `{content:{pack:<AES>}}`. `/menu` lista módulos, navega submódulos, executa itens `MENU_TYPE_METHOD` e traduz respostas, preservando JSON sem criptografia no corpo de resposta conforme Java. Ambos aceitam `sessionID` e `sessionId` e usam `SessionOperationLock` para não intercalar envio/recebimento de comandos de menu/inicialização na mesma sessão. O adapter usa mapa de weak references para não reter permanentemente locks de sessões encerradas. `cargo check --offline` passou; o fluxo ainda aguarda validação integrada com ERP.
+
+## Estado atualizado — `/command` principal implementado em 2026-11-23
+
+- A rota exige `text/plain`, decifra o corpo AES, valida JSON, aceita `sessionID` e `sessionId`, executa o caso de uso e devolve `{content:{pack:<AES>}}`, alinhado ao controller Java.
+- O caso de uso rejeita sessão inexistente ou não autenticada/inicializada; compartilha o `SessionOperationLock` com `/init` e `/menu`; traduz JSON→PROTO, envia e recebe pela porta `BotGateway`, traduz PROTO→JSON e identifica `CLIENT_ACK_OK`.
+- Quando a tradução falha com `Unsupported command` genérico, tenta encerrar a sessão conforme o Java, preservando o erro original para a resposta. Erros específicos de comandos não provocam esse encerramento.
+- Logs de desenvolvimento registram o payload recebido e a resposta traduzida com a sanitização já aplicada aos outros endpoints.
+- Materialização de eventos `FileDownload`, `StartBrowser`, imagens e hyperlinks continua pendente: requer armazenamento e tickets da Etapa 7. Até lá, a rota devolve a tradução PROTO→JSON sem gerar URLs locais de download; paridade de download não está declarada.
+- A validação integrada com ERP e os testes focados de contrato permanecem pendentes.
 
 ## Registro de decisões e validações
 

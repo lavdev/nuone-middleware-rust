@@ -9,7 +9,7 @@ use crate::{
         crypto::CryptoAdapter,
         http::{self, HttpState},
         persistence::{InMemorySessionOperationLock, InMemorySessionRepository},
-        protocol::{DeflatePackerAdapter, ProtoToJsonAdapter},
+        protocol::{DeflatePackerAdapter, JsonToProtoAdapter, ProtoToJsonAdapter},
         tcp::{LegacyPingAgent, TcpBotGateway, TcpCommunication},
     },
     application::{
@@ -17,6 +17,7 @@ use crate::{
         use_cases::{
             agent_status::{AgentStatusService, AgentStatusUseCase},
             authentication::{AuthenticateUseCase, AuthenticationService},
+            execute_command::{ExecuteCommandService, ExecuteCommandUseCase},
             health_check::HealthCheckService,
             init_erp::{InitErpService, InitErpUseCase},
             menu_navigation::{MenuNavigationService, MenuNavigationUseCase},
@@ -84,13 +85,22 @@ pub async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let menu: Arc<dyn MenuNavigationUseCase> = Arc::new(MenuNavigationService::new(
         gateway.clone(),
         sessions.clone(),
-        session_locks,
+        session_locks.clone(),
         ProtoToJsonAdapter,
         settings.init_loop_timeout,
+    ));
+    let execute_command: Arc<dyn ExecuteCommandUseCase> = Arc::new(ExecuteCommandService::new(
+        gateway.clone(),
+        sessions.clone(),
+        session_locks,
+        JsonToProtoAdapter,
+        ProtoToJsonAdapter,
+        disconnect.clone(),
     ));
     let status = HttpState::new(
         crypto_port,
         authenticate,
+        execute_command,
         init,
         menu,
         disconnect,

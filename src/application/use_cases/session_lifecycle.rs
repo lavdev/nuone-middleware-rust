@@ -1,5 +1,7 @@
 //! Cleanup flows for interactive ERP sessions.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 
 use crate::application::ports::session::{
@@ -44,6 +46,17 @@ pub trait ForceCloseSessionUseCase: Send + Sync {
         &self,
         session_id: &str,
     ) -> Result<SessionLifecycleResult, SessionLifecycleError>;
+}
+
+#[async_trait]
+impl<T: DisconnectSessionUseCase + ?Sized> DisconnectSessionUseCase for Arc<T> {
+    async fn disconnect(
+        &self,
+        session_id: &str,
+        transaction: bool,
+    ) -> Result<SessionLifecycleResult, SessionLifecycleError> {
+        (**self).disconnect(session_id, transaction).await
+    }
 }
 
 pub struct SessionLifecycleService<G, S, K> {

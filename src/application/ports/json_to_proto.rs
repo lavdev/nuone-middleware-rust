@@ -6,6 +6,8 @@ pub enum JsonToProtoError {
     InvalidJson,
     #[error("unsupported command")]
     UnsupportedCommand,
+    #[error("{0}")]
+    UnsupportedOperation(&'static str),
     #[error("missing command field: {0}")]
     MissingField(String),
     #[error("ClientData must be an array")]
