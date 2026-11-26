@@ -1,10 +1,16 @@
 //! Outbound asynchronous TCP communication with the legacy ERP.
 
 mod bot_gateway;
+mod download_storage;
+mod file_transfer;
 mod ping_agent;
+mod transaction;
 
 pub use bot_gateway::TcpBotGateway;
+pub use download_storage::{DownloadStorageSettings, LegacyDownloadStorage};
+pub use file_transfer::LegacyFileTransfer;
 pub use ping_agent::{LegacyPingAgent, LegacyPingConfig};
+pub use transaction::TcpTransactionServer;
 
 use std::{sync::Arc, time::Duration};
 
@@ -69,6 +75,8 @@ pub enum TcpCommunicationError {
     ReceiveTimeout,
     #[error("TCP stream closed before finalizer")]
     UnexpectedEof,
+    #[error("TCP response exceeds the byte limit")]
+    ResponseTooLarge,
     #[error("failed to unpack TCP message")]
     Unpack(#[from] crate::application::ports::packer::PackerError),
 }
@@ -156,6 +164,14 @@ impl TcpCommunication {
         &self,
         reader: &mut R,
     ) -> Result<String, TcpCommunicationError> {
+        self.receive_limited(reader, usize::MAX).await
+    }
+
+    pub(super) async fn receive_limited<R: AsyncRead + Unpin>(
+        &self,
+        reader: &mut R,
+        max_bytes: usize,
+    ) -> Result<String, TcpCommunicationError> {
         let finalizer = encode_proto_text(PROTO_FINALIZER);
         let packed_end = encode_proto_text(PACK_END);
         let mut buffer = vec![0; self.settings.receive_buffer_size.max(1)];
@@ -169,9 +185,13 @@ impl TcpCommunication {
             if count == 0 {
                 return Err(TcpCommunicationError::UnexpectedEof);
             }
+            if count > max_bytes.saturating_sub(received.len()) {
+                return Err(TcpCommunicationError::ResponseTooLarge);
+            }
+            let scan_from = received.len().saturating_sub(packed_end.len() - 1);
             received.extend(self.crypto.apply_tcp_xor(&buffer[..count]));
-            if received.ends_with(&finalizer) || contains(&received, &packed_end) {
-                let unpacked = self.packer.unpack(&received)?;
+            if received.ends_with(&finalizer) || contains(&received[scan_from..], &packed_end) {
+                let unpacked = self.packer.unpack_limited(&received, max_bytes)?;
                 return Ok(decode_proto_text(&unpacked));
             }
         }

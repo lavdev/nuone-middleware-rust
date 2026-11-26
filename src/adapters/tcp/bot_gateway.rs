@@ -25,6 +25,7 @@ pub struct TcpBotGateway {
 
 struct ManagedConnection {
     stream: Mutex<TcpStream>,
+    peer: std::net::SocketAddr,
     cancel: watch::Sender<bool>,
 }
 
@@ -36,6 +37,20 @@ impl TcpBotGateway {
             sessions: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
         }
+    }
+
+    pub(super) async fn session_peer(
+        &self,
+        session_id: &str,
+    ) -> Result<std::net::SocketAddr, GatewayError> {
+        let connection = self
+            .sessions
+            .lock()
+            .await
+            .get(session_id)
+            .cloned()
+            .ok_or(GatewayError::Connection)?;
+        Ok(self.connection(&connection).await?.peer)
     }
 
     async fn connection(
@@ -59,12 +74,14 @@ impl BotGateway for TcpBotGateway {
             .connect((host, port))
             .await
             .map_err(|_| GatewayError::Connection)?;
+        let peer = stream.peer_addr().map_err(|_| GatewayError::Connection)?;
         let id = GatewayConnectionId(self.next_id.fetch_add(1, Ordering::Relaxed).to_string());
         let (cancel, _) = watch::channel(false);
         self.connections.lock().await.insert(
             id.clone(),
             Arc::new(ManagedConnection {
                 stream: Mutex::new(stream),
+                peer,
                 cancel,
             }),
         );

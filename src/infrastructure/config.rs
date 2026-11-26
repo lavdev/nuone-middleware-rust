@@ -1,11 +1,13 @@
 use std::{
     env,
     net::{AddrParseError, SocketAddr},
+    path::PathBuf,
     str::FromStr,
     time::Duration,
 };
 
-use crate::adapters::tcp::{LegacyPingConfig, TcpSettings};
+use crate::adapters::tcp::{DownloadStorageSettings, LegacyPingConfig, TcpSettings};
+use crate::domain::protocol::XOR_KEY;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigurationError {
@@ -28,6 +30,62 @@ pub struct Settings {
     pub init_loop_timeout: Duration,
     pub tcp: TcpSettings,
     pub legacy_ping: LegacyPingConfig,
+    pub transfer: TransferSettings,
+}
+
+pub struct TransferSettings {
+    pub download: DownloadStorageSettings,
+    pub max_upload_bytes: usize,
+    pub upload_confirmation_delay: Duration,
+    pub transaction_host: String,
+    pub transaction_port: u16,
+    pub transaction_delay: Duration,
+    pub denylist_path: PathBuf,
+    pub database_path: PathBuf,
+}
+
+impl TransferSettings {
+    fn from_env() -> Result<Self, ConfigurationError> {
+        let xor_key = match env::var("pattern") {
+            Ok(value) if !value.trim().is_empty() => value
+                .parse::<i8>()
+                .map_err(|_| ConfigurationError::InvalidValue("pattern"))?
+                as u8,
+            Ok(_) | Err(env::VarError::NotPresent) => XOR_KEY,
+            Err(_) => return Err(ConfigurationError::InvalidValue("pattern")),
+        };
+        Ok(Self {
+            download: DownloadStorageSettings {
+                file_cache: non_blank("NUONE_DOWNLOAD_FILE_CACHE_DIR", "./data/download")?.into(),
+                image_cache: non_blank("NUONE_DOWNLOAD_IMAGE_CACHE_DIR", "./data/image")?.into(),
+                max_bytes: parse_positive("NUONE_DOWNLOAD_MAX_BYTES", 52_428_800usize)?,
+                port: parse_positive("NUONE_FILE_TRANSFER_PORT", 4_081u16)?,
+                nuone_service: parse_env("NUONE_DOWNLOAD_NUONE_SERVICE", false)?,
+                xor_key,
+            },
+            max_upload_bytes: parse_positive("NUONE_UPLOAD_MAX_BYTES", 52_428_800usize)?,
+            upload_confirmation_delay: Duration::from_millis(parse_env(
+                "NUONE_UPLOAD_CONFIRMATION_DELAY_MS",
+                5_000u64,
+            )?),
+            transaction_host: non_blank("NUONE_TRANSACTION_SERVER_HOST", "srv4.newfocus.com.br")?,
+            transaction_port: parse_positive("NUONE_TRANSACTION_SERVER_PORT", 3_361u16)?,
+            transaction_delay: Duration::from_millis(parse_env(
+                "NUONE_TRANSACTION_SLEEP_MS",
+                100u64,
+            )?),
+            denylist_path: non_blank("NUONE_SQL_DENYLIST_PATH", "./blocked-events.json")?.into(),
+            database_path: non_blank("NUONE_DB_PATH", "./data/nuone-middleware.sqlite")?.into(),
+        })
+    }
+}
+
+fn non_blank(name: &'static str, default: &str) -> Result<String, ConfigurationError> {
+    let value = parse_env(name, default.to_owned())?;
+    if value.trim().is_empty() {
+        return Err(ConfigurationError::InvalidValue(name));
+    }
+    Ok(value)
 }
 
 impl Settings {
@@ -90,6 +148,7 @@ impl Settings {
             )?),
             tcp,
             legacy_ping,
+            transfer: TransferSettings::from_env()?,
         })
     }
 }

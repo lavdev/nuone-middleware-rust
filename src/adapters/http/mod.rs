@@ -1,5 +1,11 @@
 //! HTTP adapters for the externally observable session endpoints.
 
+#[cfg(test)]
+mod menu_tests;
+mod transfers;
+
+pub use transfers::{TransferState, transfer_router};
+
 use std::sync::Arc;
 
 use axum::{
@@ -30,44 +36,16 @@ use crate::application::{
 
 #[derive(Clone)]
 pub struct HttpState {
-    crypto: Arc<dyn CryptoPort>,
-    authenticate: Arc<dyn AuthenticateUseCase>,
-    execute_command: Arc<dyn ExecuteCommandUseCase>,
-    init: Arc<dyn InitErpUseCase>,
-    menu: Arc<dyn MenuNavigationUseCase>,
-    disconnect: Arc<dyn DisconnectSessionUseCase>,
-    force_close: Arc<dyn ForceCloseSessionUseCase>,
-    agent_status: Arc<dyn AgentStatusUseCase>,
-    health: HealthCheckService,
-    development_mode: bool,
-}
-
-impl HttpState {
-    pub fn new(
-        crypto: Arc<dyn CryptoPort>,
-        authenticate: Arc<dyn AuthenticateUseCase>,
-        execute_command: Arc<dyn ExecuteCommandUseCase>,
-        init: Arc<dyn InitErpUseCase>,
-        menu: Arc<dyn MenuNavigationUseCase>,
-        disconnect: Arc<dyn DisconnectSessionUseCase>,
-        force_close: Arc<dyn ForceCloseSessionUseCase>,
-        agent_status: Arc<dyn AgentStatusUseCase>,
-        health: HealthCheckService,
-        development_mode: bool,
-    ) -> Self {
-        Self {
-            crypto,
-            authenticate,
-            execute_command,
-            init,
-            menu,
-            disconnect,
-            force_close,
-            agent_status,
-            health,
-            development_mode,
-        }
-    }
+    pub(crate) crypto: Arc<dyn CryptoPort>,
+    pub(crate) authenticate: Arc<dyn AuthenticateUseCase>,
+    pub(crate) execute_command: Arc<dyn ExecuteCommandUseCase>,
+    pub(crate) init: Arc<dyn InitErpUseCase>,
+    pub(crate) menu: Arc<dyn MenuNavigationUseCase>,
+    pub(crate) disconnect: Arc<dyn DisconnectSessionUseCase>,
+    pub(crate) force_close: Arc<dyn ForceCloseSessionUseCase>,
+    pub(crate) agent_status: Arc<dyn AgentStatusUseCase>,
+    pub(crate) health: HealthCheckService,
+    pub(crate) development_mode: bool,
 }
 
 pub fn router(state: HttpState) -> Router {
@@ -178,18 +156,8 @@ async fn menu(State(state): State<HttpState>, headers: HeaderMap, body: String) 
                 .into_response();
         }
     };
-    let session_id = session_id_alias(&request).unwrap_or_default().to_owned();
-    let command = MenuCommand {
-        session_id: session_id.clone(),
-        click: request
-            .get("click")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        menu_type: request
-            .get("type")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-    };
+    let command = menu_command(&request);
+    let session_id = command.session_id.clone();
     log_development_payload(
         &state,
         "menu",
@@ -227,6 +195,22 @@ async fn menu(State(state): State<HttpState>, headers: HeaderMap, body: String) 
             );
             error.into_response()
         }
+    }
+}
+
+fn menu_command(request: &Value) -> MenuCommand {
+    let click = match request.get("click") {
+        Some(Value::Number(id)) => Some(id.to_string()),
+        Some(Value::String(id)) => Some(id.clone()),
+        _ => None,
+    };
+    MenuCommand {
+        session_id: session_id_alias(request).unwrap_or_default().to_owned(),
+        click,
+        menu_type: request
+            .get("type")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     }
 }
 
@@ -628,6 +612,9 @@ fn sanitize_payload(value: &Value) -> Value {
             Value::Object(sanitized)
         }
         Value::Array(items) => Value::Array(items.iter().map(sanitize_payload).collect()),
+        Value::String(text) if text.starts_with("/api/v1/download?") => {
+            Value::String("[REDACTED DOWNLOAD LINK]".to_owned())
+        }
         _ => value.clone(),
     }
 }
@@ -843,6 +830,7 @@ fn command_error(error: ExecuteCommandError) -> HttpError {
             "400",
             "ClientData must be an array",
         ),
+        E::Download(error) => transfers::download_error(error),
         E::Gateway(_)
         | E::Repository(_)
         | E::SessionLock(_)

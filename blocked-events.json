@@ -1,0 +1,15 @@
+{
+  "eventsNotAllowed": [
+    "select",
+    "insert",
+    "update",
+    "delete",
+    "drop",
+    "truncate",
+    "alter",
+    "create",
+    "merge",
+    "execute",
+    "union"
+  ]
+}

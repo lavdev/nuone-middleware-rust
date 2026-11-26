@@ -42,8 +42,8 @@ Este documento guarda contexto durável e decisões confirmadas para evitar perd
 
 ## Estado do porte
 
-- Estado: Etapas 1 e 2 concluídas; Etapas 3 e 4 parcialmente implementadas; etapas 5 e 6 em andamento. `/connect`, `/init`, `/menu`, `/command`, `/disconnect`, status, close e health estão compostos. A confirmação do baseline Java da Etapa 0 permanece pendente.
-- Próximo passo: portar upload/download e materializar os links de arquivo/imagem emitidos por `/command`; validar o fluxo completo com ERP quando disponível.
+- Estado: Etapas 1 e 2 concluídas. Etapas 3 a 6 seguem com pendências de paridade. A Etapa 7 implementa upload, download com tickets e transações. A confirmação do baseline Java e a homologação integrada com Gateway e ERP continuam pendentes.
+- Próximo passo: homologar `/upload`, download de arquivos e imagens emitidos por `/command` e `/transaction` com o Gateway e o ERP de teste.
 ## Etapa 1 — esqueleto Rust concluído em 2026-11-16
 
 - Criado crate `nuone-middleware` (versão inicial `0.1.0`), edição 2024, `rust-version = 1.85` e `Cargo.lock`.
@@ -214,6 +214,48 @@ Fontes: testes Java versionados em `src/test/java/...` e constantes em `src/main
 - Logs de desenvolvimento registram o payload recebido e a resposta traduzida com a sanitização já aplicada aos outros endpoints.
 - Materialização de eventos `FileDownload`, `StartBrowser`, imagens e hyperlinks continua pendente: requer armazenamento e tickets da Etapa 7. Até lá, a rota devolve a tradução PROTO→JSON sem gerar URLs locais de download; paridade de download não está declarada.
 - A validação integrada com ERP e os testes focados de contrato permanecem pendentes.
+
+## Etapa 7 — transferência de arquivos e transações em 2026-11-26
+
+- `POST /upload` lê o primeiro arquivo de `command.GetFile.files`, decifra o corpo AES e aceita os dois aliases de sessão. Usa o lock de `/init`, `/menu` e `/command`. No TCP dedicado, o Rust aplica XOR ao cabeçalho `SENDFILE`, transmite o conteúdo binário e encerra com `HTTPEAS/`. Após `OK`, envia `GETFILE` e `1` pela sessão e exige `CLIENT_ACK_OK`. O JSON de resposta fica em texto aberto conforme o contrato Java.
+- `/command` emite links relativos de `FileDownload` e `StartBrowser`, além de imagens em `refresh` e `Hiperlink`. O Gateway já converte referências relativas para links públicos. `GET /api/v1/download` confere ticket e código diário, preserva a disposição inline/attachment e transmite o binário. Links com ticket e token são ocultados dos logs de desenvolvimento.
+- Os tickets usam SQLite com a estrutura da migração Java e SQL parametrizado. A criação reutiliza um ticket por sessão e arquivo. O cache usa diretório identificado por sessão, destino e caminho remoto. A gravação atômica impede que uma transferência parcial substitua um arquivo válido. A inicialização precisa de permissão de escrita nas pastas de cache e do banco.
+- O TCP de arquivos usa o IP da sessão autenticada com a porta de transferência. Para HTTP(S), também exige o hostname da sessão e a porta explícita configurada, com resolução presa ao mesmo IP, sem proxy e sem redirects. Caminhos inseguros são rejeitados. Os limites se aplicam a bytes HTTP recebidos e ao conteúdo TCP já descompactado. O TCP remove o finalizador no fim do conteúdo para preservar ocorrências internas em binários.
+- `POST /transaction` usa conexão dedicada, handshake e resposta textual do Java. A denylist JSON é lida por chamada para aplicar trocas em execução. Arquivo ilegível ou inválido bloqueia a transação antes de abrir conexão. Os campos também rejeitam delimitadores do framing PROTO.
+- Dependências novas: `reqwest` com TLS nativo para HTTP(S), `rusqlite` com SQLite embutido para tickets, `uuid` para identificadores aleatórios, `tempfile` e `sha2` para gravação atômica e chave de cache, `mime_guess` para MIME, `percent-encoding` para nomes e caminhos e `tokio-util` para transmitir arquivos HTTP.
+
+### Variáveis da Etapa 7
+
+| Variável | Padrão | Função |
+|---|---|---|
+| `NUONE_FILE_TRANSFER_PORT` | `4081` | Porta TCP/HTTP dedicada de arquivos. |
+| `NUONE_UPLOAD_MAX_BYTES` | `52428800` | Limite do binário decodificado no upload. |
+| `NUONE_UPLOAD_CONFIRMATION_DELAY_MS` | `5000` | Espera antes de receber o ACK da sessão, igual à espera fixa do Java. |
+| `NUONE_DOWNLOAD_MAX_BYTES` | `52428800` | Limite dos arquivos e imagens recuperados. |
+| `NUONE_DOWNLOAD_FILE_CACHE_DIR` | `./data/download` | Cache dos arquivos. |
+| `NUONE_DOWNLOAD_IMAGE_CACHE_DIR` | `./data/image` | Cache de imagens. |
+| `NUONE_DOWNLOAD_NUONE_SERVICE` | `false` | Se ativo, envia o caminho ao ERP sem prefixo GETFILE/GETIMAGE. |
+| `pattern` | `69` | Byte XOR do download TCP, com configuração legada opcional. |
+| `NUONE_DB_PATH` | `./data/nuone-middleware.sqlite` | Banco de tickets. |
+| `NUONE_TRANSACTION_SERVER_HOST` | `srv4.newfocus.com.br` | Host legado das transações. Em testes locais, use o servidor simulado. |
+| `NUONE_TRANSACTION_SERVER_PORT` | `3361` | Porta TCP do servidor de transações. |
+| `NUONE_TRANSACTION_SLEEP_MS` | `100` | Espera após o envio do handshake de transação ou do conteúdo de upload. |
+| `NUONE_SQL_DENYLIST_PATH` | `./blocked-events.json` | Caminho da denylist de transações. |
+
+O token de download segue a fórmula legada e usa a data local do middleware. Tickets Rust referenciam o cache do Rust. Cada instalação pode apontar `NUONE_DB_PATH` para seu próprio banco.
+
+### Validação da Etapa 7
+
+- `cargo test --offline --locked -j 2` passou com 38 testes executados. A cobertura inclui binários, limite após descompactação, erros de framing, criação concorrente e persistência de tickets, token diário, materialização de eventos e resposta textual da denylist.
+- O binário iniciou com um `.env` de teste e criou o banco de tickets e os dois caches nos caminhos configurados.
+- Três testes com ERP simulado por sockets ficaram fora da suíte padrão porque o ambiente Windows de execução recusou conexões de loopback com erro 10013. Em um ambiente com loopback, executar `cargo test --test stage7 -- --ignored`.
+- A homologação com Gateway e ERP reais continua pendente.
+
+## Clique numérico em /menu
+
+O Gateway envia `click` como número JSON. O adapter do Rust converte esse valor em texto para o ERP e também aceita IDs já enviados como string. O clique em `MENU_TYPE_MODULE` abre o módulo selecionado e o clique em `MENU_TYPE_CLASS` navega pela classe selecionada. Os dois usam `PROTO_EVENT_CLICK` com o ID selecionado, conforme o Java. A listagem raiz usa `PROTO_MODULES` quando o pedido chega sem clique.
+
+Em 26/11/2026, Lav confirmou na tela a navegação pelo módulo e pela classe selecionados. A regressão com ERP simulado confere os IDs enviados e a listagem raiz. Os 37 testes da biblioteca passaram após o ajuste. A confirmação do menu não altera o status de homologação da Etapa 7.
 
 ## Registro de decisões e validações
 

@@ -1,9 +1,12 @@
 //! Executes a client command against an initialized ERP session.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 
 use crate::{
     application::ports::{
+        download::DownloadError,
         json_to_proto::{JsonToProtoError, JsonToProtoPort},
         proto_to_json::{ProtoToJsonError, ProtoToJsonPort},
         session::{
@@ -11,7 +14,10 @@ use crate::{
             SessionRepository, SessionRepositoryError,
         },
     },
-    application::use_cases::session_lifecycle::{DisconnectSessionUseCase, SessionLifecycleError},
+    application::use_cases::{
+        download::MaterializeDownloadLinks,
+        session_lifecycle::{DisconnectSessionUseCase, SessionLifecycleError},
+    },
     domain::protocol::CLIENT_ACK_OK,
 };
 
@@ -47,6 +53,8 @@ pub enum ExecuteCommandError {
     SessionLock(#[from] SessionOperationLockError),
     #[error("ERP response could not be translated")]
     ProtoToJson(#[from] ProtoToJsonError),
+    #[error(transparent)]
+    Download(#[from] DownloadError),
     #[error("unsupported command cleanup failed")]
     Disconnect(#[from] SessionLifecycleError),
 }
@@ -66,6 +74,7 @@ pub struct ExecuteCommandService<G, S, L, J, P, D> {
     json_to_proto: J,
     proto_to_json: P,
     disconnect: D,
+    downloads: Arc<dyn MaterializeDownloadLinks>,
 }
 
 impl<G, S, L, J, P, D> ExecuteCommandService<G, S, L, J, P, D> {
@@ -76,6 +85,7 @@ impl<G, S, L, J, P, D> ExecuteCommandService<G, S, L, J, P, D> {
         json_to_proto: J,
         proto_to_json: P,
         disconnect: D,
+        downloads: Arc<dyn MaterializeDownloadLinks>,
     ) -> Self {
         Self {
             gateway,
@@ -84,6 +94,7 @@ impl<G, S, L, J, P, D> ExecuteCommandService<G, S, L, J, P, D> {
             json_to_proto,
             proto_to_json,
             disconnect,
+            downloads,
         }
     }
 }
@@ -131,6 +142,10 @@ where
         let raw_response = self.gateway.receive_session(&command.session_id).await?;
         let ack_ok = raw_response.contains(CLIENT_ACK_OK);
         let content_json = self.proto_to_json.translate(&raw_response)?;
+        let content_json = self
+            .downloads
+            .materialize(&session, &raw_response, content_json)
+            .await?;
 
         Ok(ExecuteCommandResult {
             session_id: command.session_id,

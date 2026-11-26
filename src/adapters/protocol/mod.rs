@@ -773,7 +773,7 @@ impl ProtoToJsonPort for ProtoToJsonAdapter {
                 }
                 PROTO_LOOK_FOR_LBX_DATA | PROTO_DLG_LOOK_FOR_LBX_DATA => {
                     events.push(serde_json::json!({
-                        "SearchGridData": unit.values.iter().map(|value| *value).collect::<Vec<_>>()
+                        "SearchGridData": unit.values.to_vec()
                     }));
                 }
                 _ => {}
@@ -925,8 +925,15 @@ impl PackerPort for DeflatePackerAdapter {
         Ok(packed)
     }
 
-    fn unpack(&self, packed_message: &[u8]) -> Result<Vec<u8>, PackerError> {
+    fn unpack_limited(
+        &self,
+        packed_message: &[u8],
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, PackerError> {
         if !self.is_packed(packed_message) {
+            if packed_message.len() > max_bytes {
+                return Err(PackerError::TooLarge);
+            }
             return Ok(packed_message.to_vec());
         }
         let start = encode_proto_text(PACK_START);
@@ -935,11 +942,15 @@ impl PackerPort for DeflatePackerAdapter {
         let payload_end =
             find_subslice(packed_message, &end, payload_start).ok_or(PackerError::Malformed)?;
 
-        let mut decoder = DeflateDecoder::new(&packed_message[payload_start..payload_end]);
+        let mut decoder = DeflateDecoder::new(&packed_message[payload_start..payload_end])
+            .take((max_bytes as u64).saturating_add(1));
         let mut unpacked = Vec::new();
         decoder
             .read_to_end(&mut unpacked)
             .map_err(|_| PackerError::Malformed)?;
+        if unpacked.len() > max_bytes {
+            return Err(PackerError::TooLarge);
+        }
         Ok(unpacked)
     }
 

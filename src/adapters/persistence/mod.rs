@@ -1,5 +1,11 @@
 //! Outbound persistence adapters.
 
+mod tickets;
+mod transaction_guard;
+
+pub use tickets::SqliteTicketRepository;
+pub use transaction_guard::FileTransactionGuard;
+
 use std::{
     collections::HashMap,
     sync::{Mutex, Weak},

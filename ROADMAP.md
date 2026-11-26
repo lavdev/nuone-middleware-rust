@@ -89,16 +89,18 @@ O fluxo HTTP principal já pode ser exercitado contra um ERP de teste ou real: P
 - [ ] Implementar PROTO → JSON com dispatch por registries de componentes/eventos ou mecanismo equivalente claro.
 - [x] Preservar serialização de comandos por sessão usando o lock compartilhado com `/init` e `/menu`.
 - [x] Implementar o fluxo principal de `/command`: aliases de sessão, sessão inicializada, serialização por sessão, traduções JSON↔PROTO e envelope HTTP criptografado.
-- [ ] Materializar links de download e imagens retornados por comandos; depende dos tickets e do armazenamento da Etapa 7.
+- [x] Materializar links de download e imagens retornados por comandos, usando tickets e cache da Etapa 7.
 - [ ] Adicionar testes de paridade por comando, componente, evento e resposta desconhecida.
 
 ## Etapa 7 — Upload, download e transações
 
-- [ ] Implementar transferência dedicada de arquivos e confirmação pela sessão ERP.
-- [ ] Implementar tickets, armazenamento/cache e `/api/v1/download`.
-- [ ] Preservar restrições contra path traversal, SSRF, redirects e excesso de bytes.
-- [ ] Implementar `/transaction`, denylist e fluxo TCP dedicado.
-- [ ] Testar erros de rede, limites, encerramento de sockets e conteúdo binário.
+- [x] Implementar transferência dedicada de arquivos e confirmação pela sessão ERP.
+- [x] Implementar tickets SQLite, armazenamento/cache e `/api/v1/download`.
+- [x] Aplicar restrições contra path traversal, SSRF, redirects e excesso de bytes.
+- [x] Testar framing, binários, limites, erros, tickets e respostas HTTP sem dependência de sockets.
+- [x] Implementar `/transaction`, denylist e fluxo TCP dedicado.
+- [ ] Executar os três testes de integração com sockets em ambiente que permita conexões de loopback.
+- [ ] Validar com o Gateway e o ERP reais: upload e confirmação, arquivos e imagens via download, transações e tratamento de erros.
 
 ## Etapa 8 — Operação e observabilidade
 
